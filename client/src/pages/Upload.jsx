@@ -11,8 +11,10 @@ export default function Upload() {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [lastUploadedCount, setLastUploadedCount] = useState(0);
   const inputRef = useRef(null);
+  const doneButtonRef = useRef(null);
   const filesRef = useRef(files);
   filesRef.current = files;
 
@@ -21,6 +23,28 @@ export default function Upload() {
       filesRef.current.forEach((item) => URL.revokeObjectURL(item.preview));
     };
   }, []);
+
+  useEffect(() => {
+    if (!showSuccessModal) return undefined;
+
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    const previouslyFocused = document.activeElement;
+    doneButtonRef.current?.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setShowSuccessModal(false);
+    };
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (previouslyFocused instanceof HTMLElement) previouslyFocused.focus();
+    };
+  }, [showSuccessModal]);
 
   const totalSize = files.reduce((sum, item) => sum + item.file.size, 0);
 
@@ -32,7 +56,6 @@ export default function Upload() {
     }
 
     setError('');
-    setSuccess('');
     setFiles((previous) => {
       const seen = new Set(previous.map((item) => fileKey(item.file)));
       const next = [...previous];
@@ -69,12 +92,10 @@ export default function Upload() {
   function clearAll() {
     resetFiles();
     setError('');
-    setSuccess('');
   }
 
   async function handleUpload() {
     setError('');
-    setSuccess('');
 
     if (files.length === 0) {
       setError('Select at least one image first.');
@@ -90,11 +111,11 @@ export default function Upload() {
         onProgress: setProgress,
       });
       resetFiles();
-      const count = result.uploaded;
-      setSuccess(
-        `Uploaded ${count} image${count === 1 ? '' : 's'}. The gallery will refresh automatically.`
-      );
-      notifyImagesUpdated({ count });
+      setProgress(0);
+      setError('');
+      setLastUploadedCount(result.uploaded);
+      setShowSuccessModal(true);
+      notifyImagesUpdated({ count: result.uploaded });
     } catch (uploadError) {
       setError(uploadError.message);
     } finally {
@@ -216,11 +237,6 @@ export default function Upload() {
             {error}
           </div>
         )}
-        {success && (
-          <div className="alert alert-success" role="status">
-            {success}
-          </div>
-        )}
 
         <div className="actions">
           <button
@@ -233,6 +249,51 @@ export default function Upload() {
           </button>
         </div>
       </div>
+
+      {showSuccessModal && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowSuccessModal(false);
+          }}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upload-success-title"
+            aria-describedby="upload-success-desc"
+          >
+            <div className="modal-icon" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+            </div>
+            <h2 id="upload-success-title">Images uploaded successfully</h2>
+            <p id="upload-success-desc">
+              {lastUploadedCount} image{lastUploadedCount === 1 ? '' : 's'} added to the
+              gallery.
+            </p>
+            <button
+              ref={doneButtonRef}
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowSuccessModal(false)}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
