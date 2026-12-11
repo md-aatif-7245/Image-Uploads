@@ -17,6 +17,29 @@ import { formatDate, formatSize } from '../format.js';
 
 const PAGE_SIZE = 30;
 
+function getPageItems(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1);
+  }
+
+  if (currentPage <= 4) {
+    return [1, 2, 3, 4, 'ellipsis', totalPages];
+  }
+
+  if (currentPage >= totalPages - 3) {
+    return [
+      1,
+      'ellipsis',
+      totalPages - 3,
+      totalPages - 2,
+      totalPages - 1,
+      totalPages,
+    ];
+  }
+
+  return [1, 'ellipsis', currentPage - 1, currentPage, currentPage + 1, 'ellipsis', totalPages];
+}
+
 export default function Gallery() {
   const [token, setTokenState] = useState(() => getToken());
   const [password, setPassword] = useState('');
@@ -484,9 +507,35 @@ export default function Gallery() {
               >
                 Previous
               </button>
-              <span className="pagination-info">
-                Page {page} of {totalPages} &middot; {PAGE_SIZE} per page
-              </span>
+
+              {getPageItems(page, totalPages).map((item, index) => {
+                if (item === 'ellipsis') {
+                  return (
+                    <span
+                      className="pagination-ellipsis"
+                      key={`ellipsis-${index}`}
+                      aria-hidden="true"
+                    >
+                      &hellip;
+                    </span>
+                  );
+                }
+
+                return (
+                  <button
+                    type="button"
+                    className={`btn btn-ghost page-number${item === page ? ' active' : ''}`}
+                    key={item}
+                    onClick={() => goToPage(item)}
+                    disabled={loading || deleting}
+                    aria-current={item === page ? 'page' : undefined}
+                    aria-label={`Go to page ${item}`}
+                  >
+                    {item}
+                  </button>
+                );
+              })}
+
               <button
                 type="button"
                 className="btn btn-ghost"
