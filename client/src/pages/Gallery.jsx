@@ -4,6 +4,7 @@ import {
   deleteImage,
   deleteImages,
   downloadAllUrl,
+  downloadPageUrl,
   downloadUrl,
   fileUrl,
   getToken,
@@ -14,36 +15,54 @@ import {
 import { onImagesUpdated } from '../events.js';
 import { formatDate, formatSize } from '../format.js';
 
+const PAGE_SIZE = 30;
+
 export default function Gallery() {
   const [token, setTokenState] = useState(() => getToken());
   const [password, setPassword] = useState('');
   const [unlocking, setUnlocking] = useState(false);
   const [images, setImages] = useState([]);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [paginationReady, setPaginationReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState(() => new Set());
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const knownIdsRef = useRef(new Set());
-  const loadingRef = useRef(false);
+  const requestIdRef = useRef(0);
+  const knownTotalRef = useRef(0);
+  const hasLoadedRef = useRef(false);
+
+  const resetGalleryState = useCallback(() => {
+    requestIdRef.current += 1;
+    knownTotalRef.current = 0;
+    hasLoadedRef.current = false;
+    setPage(1);
+    setTotal(0);
+    setTotalPages(1);
+    setPaginationReady(false);
+    setImages([]);
+    setSelected(new Set());
+    setLoading(false);
+    setDeleting(false);
+  }, []);
 
   const handleRequestError = useCallback((requestError) => {
     if (requestError.status === 401) {
       clearToken();
       setTokenState('');
-      setImages([]);
-      setSelected(new Set());
-      knownIdsRef.current = new Set();
+      resetGalleryState();
       setError('Your session expired. Enter the password again.');
     } else {
       setError(requestError.message);
     }
-  }, []);
+  }, [resetGalleryState]);
 
   const load = useCallback(
     async ({ silent = false, announce = false, announceNew = false } = {}) => {
-      if (loadingRef.current) return;
-      loadingRef.current = true;
+      const requestId = ++requestIdRef.current;
 
       if (!silent) {
         setLoading(true);
@@ -51,14 +70,31 @@ export default function Gallery() {
       }
 
       try {
-        const data = await listImages();
+        const data = await listImages({ page, limit: PAGE_SIZE });
+        if (requestId !== requestIdRef.current) return;
+
         const next = data.images || [];
-        const knownIds = knownIdsRef.current;
-        const added =
-          knownIds.size > 0 ? next.filter((image) => !knownIds.has(image.id)) : [];
-        knownIdsRef.current = new Set(next.map((image) => image.id));
+        const totalCount = Number.isFinite(data.total) ? data.total : next.length;
+        const sharedPages = Number.isFinite(data.totalPages) ? data.totalPages : 1;
+        const returnedPage = Number.isFinite(data.page) ? data.page : page;
+        const hasPagination =
+          Number.isFinite(data.total) &&
+          Number.isFinite(data.totalPages) &&
+          Number.isFinite(data.page);
+        const previousTotal = knownTotalRef.current;
+        const isFirstLoad = !hasLoadedRef.current;
+        knownTotalRef.current = totalCount;
+        hasLoadedRef.current = true;
+        const newCount = isFirstLoad ? 0 : Math.max(0, totalCount - previousTotal);
 
         setImages(next);
+        setTotal(totalCount);
+        setTotalPages(Math.max(1, sharedPages));
+        setPaginationReady(hasPagination);
+        if (returnedPage !== page) {
+          setPage(returnedPage);
+        }
+
         const ids = new Set(next.map((image) => image.id));
         setSelected((previous) => {
           const kept = [...previous].filter((id) => ids.has(id));
@@ -67,25 +103,25 @@ export default function Gallery() {
 
         if (announce) {
           setNotice(
-            added.length > 0
-              ? `${added.length} new image${added.length === 1 ? '' : 's'} uploaded.`
+            newCount > 0
+              ? `${newCount} new image${newCount === 1 ? '' : 's'} uploaded.`
               : 'Gallery refreshed.'
           );
-        } else if (announceNew && added.length > 0) {
-          setNotice(`${added.length} new image${added.length === 1 ? '' : 's'} uploaded.`);
+        } else if (announceNew && newCount > 0) {
+          setNotice(`${newCount} new image${newCount === 1 ? '' : 's'} uploaded.`);
         }
       } catch (loadError) {
+        if (requestId !== requestIdRef.current) return;
         if (!silent || loadError.status === 401) {
           handleRequestError(loadError);
         }
       } finally {
-        loadingRef.current = false;
-        if (!silent) {
+        if (requestId === requestIdRef.current) {
           setLoading(false);
         }
       }
     },
-    [handleRequestError]
+    [handleRequestError, page]
   );
 
   useEffect(() => {
@@ -132,7 +168,7 @@ export default function Gallery() {
     setUnlocking(true);
     try {
       const data = await unlock(password);
-      knownIdsRef.current = new Set();
+      resetGalleryState();
       setToken(data.token);
       setTokenState(data.token);
       setPassword('');
@@ -146,9 +182,7 @@ export default function Gallery() {
   function handleLock() {
     clearToken();
     setTokenState('');
-    setImages([]);
-    setSelected(new Set());
-    knownIdsRef.current = new Set();
+    resetGalleryState();
     setError('');
     setNotice('');
   }
@@ -165,9 +199,20 @@ export default function Gallery() {
   const selectedIds = images.filter((image) => selected.has(image.id)).map((image) => image.id);
   const selectedCount = selectedIds.length;
   const allSelected = images.length > 0 && images.every((image) => selected.has(image.id));
+  const pageDownloadDisabled = !paginationReady || loading || deleting || images.length === 0;
 
   function toggleSelectAll() {
     setSelected(allSelected ? new Set() : new Set(images.map((image) => image.id)));
+  }
+
+  function goToPage(nextPage) {
+    if (loading || deleting) return;
+    const clamped = Math.min(Math.max(1, nextPage), totalPages);
+    if (clamped === page) return;
+
+    setSelected(new Set());
+    setPage(clamped);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleDeleteOne(image) {
@@ -187,6 +232,7 @@ export default function Gallery() {
         return next;
       });
       setNotice(`Deleted "${image.filename}".`);
+      await load({ silent: true });
     } catch (deleteError) {
       handleRequestError(deleteError);
     } finally {
@@ -220,6 +266,7 @@ export default function Gallery() {
           `Deleted ${result.deleted} image${result.deleted === 1 ? '' : 's'}.`
         );
       }
+      await load({ silent: true });
     } catch (deleteError) {
       handleRequestError(deleteError);
     } finally {
@@ -284,16 +331,28 @@ export default function Gallery() {
         <div>
           <h1>Gallery</h1>
           <p>
-            {images.length} image{images.length === 1 ? '' : 's'} uploaded from anywhere.
+            {total} image{total === 1 ? '' : 's'} uploaded from anywhere.
           </p>
         </div>
         <div className="head-actions">
+          {paginationReady && (
+            <a
+              className={`btn${pageDownloadDisabled ? ' disabled' : ''}`}
+              href={pageDownloadDisabled ? undefined : downloadPageUrl(page, PAGE_SIZE)}
+              aria-disabled={pageDownloadDisabled}
+              onClick={(event) => {
+                if (pageDownloadDisabled) event.preventDefault();
+              }}
+            >
+              Download page {page} (.zip)
+            </a>
+          )}
           <a
-            className={`btn btn-primary${images.length === 0 ? ' disabled' : ''}`}
-            href={images.length > 0 ? downloadAllUrl() : undefined}
-            aria-disabled={images.length === 0}
+            className={`btn btn-primary${total === 0 ? ' disabled' : ''}`}
+            href={total > 0 ? downloadAllUrl() : undefined}
+            aria-disabled={total === 0}
             onClick={(event) => {
-              if (images.length === 0) event.preventDefault();
+              if (total === 0) event.preventDefault();
             }}
           >
             Download all (.zip)
@@ -362,57 +421,83 @@ export default function Gallery() {
           gallery.
         </div>
       ) : (
-        <ul className="gallery-grid">
-          {images.map((image) => {
-            const isSelected = selected.has(image.id);
-            return (
-              <li
-                className={`gallery-card${isSelected ? ' selected' : ''}`}
-                key={image.id}
-              >
-                <label className="select-box" title="Select image">
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onChange={() => toggleSelect(image.id)}
-                    disabled={deleting}
-                    aria-label={`Select ${image.filename}`}
-                  />
-                </label>
-                <a
-                  className="thumb"
-                  href={fileUrl(image.id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Open full size"
+        <>
+          <ul className="gallery-grid">
+            {images.map((image) => {
+              const isSelected = selected.has(image.id);
+              return (
+                <li
+                  className={`gallery-card${isSelected ? ' selected' : ''}`}
+                  key={image.id}
                 >
-                  <img src={fileUrl(image.id)} alt={image.filename} loading="lazy" />
-                </a>
-                <div className="gallery-meta">
-                  <p className="gallery-name" title={image.filename}>
-                    {image.filename}
-                  </p>
-                  <p className="gallery-sub">
-                    {formatSize(image.size)} &middot; {formatDate(image.uploadedAt)}
-                  </p>
-                  <div className="card-actions">
-                    <a className="btn btn-small" href={downloadUrl(image.id)}>
-                      Download
-                    </a>
-                    <button
-                      type="button"
-                      className="btn btn-small btn-danger"
-                      onClick={() => handleDeleteOne(image)}
+                  <label className="select-box" title="Select image">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelect(image.id)}
                       disabled={deleting}
-                    >
-                      Delete
-                    </button>
+                      aria-label={`Select ${image.filename}`}
+                    />
+                  </label>
+                  <a
+                    className="thumb"
+                    href={fileUrl(image.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open full size"
+                  >
+                    <img src={fileUrl(image.id)} alt={image.filename} loading="lazy" />
+                  </a>
+                  <div className="gallery-meta">
+                    <p className="gallery-name" title={image.filename}>
+                      {image.filename}
+                    </p>
+                    <p className="gallery-sub">
+                      {formatSize(image.size)} &middot; {formatDate(image.uploadedAt)}
+                    </p>
+                    <div className="card-actions">
+                      <a className="btn btn-small" href={downloadUrl(image.id)}>
+                        Download
+                      </a>
+                      <button
+                        type="button"
+                        className="btn btn-small btn-danger"
+                        onClick={() => handleDeleteOne(image)}
+                        disabled={deleting}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+
+          {totalPages > 1 && (
+            <nav className="pagination" aria-label="Gallery pages">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => goToPage(page - 1)}
+                disabled={loading || deleting || page <= 1}
+              >
+                Previous
+              </button>
+              <span className="pagination-info">
+                Page {page} of {totalPages} &middot; {PAGE_SIZE} per page
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => goToPage(page + 1)}
+                disabled={loading || deleting || page >= totalPages}
+              >
+                Next
+              </button>
+            </nav>
+          )}
+        </>
       )}
     </section>
   );

@@ -45,8 +45,12 @@ export async function unlock(password) {
   return parseResponse(response);
 }
 
-export async function listImages() {
-  const response = await fetch(apiUrl('/api/images'), {
+export async function listImages({ page = 1, limit = 30 } = {}) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  const response = await fetch(`${apiUrl('/api/images')}?${params}`, {
     headers: { 'x-access-token': getToken() },
   });
   return parseResponse(response);
@@ -62,6 +66,15 @@ export function downloadUrl(id) {
 
 export function downloadAllUrl() {
   return `${apiUrl('/api/images/download-all')}?token=${encodeURIComponent(getToken())}`;
+}
+
+export function downloadPageUrl(page, limit = 30) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+    token: getToken(),
+  });
+  return `${apiUrl('/api/images/download-page')}?${params}`;
 }
 
 export async function deleteImage(id) {

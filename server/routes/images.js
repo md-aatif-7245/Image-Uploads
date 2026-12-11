@@ -14,6 +14,66 @@ import { sanitizeFilename } from '../utils/files.js';
 
 const router = Router();
 
+const DEFAULT_PAGE_SIZE = 30;
+const MAX_PAGE_SIZE = 100;
+
+function parsePagination(query) {
+  const requestedPage = Number.parseInt(query.page, 10);
+  const requestedLimit = Number.parseInt(query.limit, 10);
+  const page = Number.isFinite(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const limit =
+    Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? Math.min(MAX_PAGE_SIZE, requestedLimit)
+      : DEFAULT_PAGE_SIZE;
+
+  return { page, limit };
+}
+
+async function getPagedImages(page, limit) {
+  const total = await Image.countDocuments();
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const safePage = Math.min(page, totalPages);
+  const images =
+    total === 0
+      ? []
+      : await Image.find()
+          .sort({ createdAt: -1 })
+          .skip((safePage - 1) * limit)
+          .limit(limit)
+          .lean();
+
+  return { images, page: safePage, pageSize: limit, total, totalPages };
+}
+
+async function sendImagesZip(res, next, images, filename) {
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`
+  );
+
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  archive.on('warning', (err) => {
+    if (err.code !== 'ENOENT') next(err);
+  });
+  archive.on('error', (err) => res.destroy(err));
+  archive.pipe(res);
+
+  const bucket = getBucket();
+  const usedNames = new Map();
+
+  for (const image of images) {
+    let name = image.filename;
+    const seen = usedNames.get(name) || 0;
+    usedNames.set(name, seen + 1);
+    if (seen > 0) name = `${seen}-${image.filename}`;
+
+    archive.append(bucket.openDownloadStream(image.fileId), { name });
+  }
+
+  await archive.finalize();
+}
+
 const uploadTmpDir = path.join(os.tmpdir(), 'image-vault-uploads');
 fs.mkdirSync(uploadTmpDir, { recursive: true });
 
@@ -145,8 +205,29 @@ router.post('/', upload.array('images', config.maxFiles), async (req, res, next)
 // Everything below requires a valid password session token
 router.get('/', requireToken, async (req, res, next) => {
   try {
-    const images = await Image.find().sort({ createdAt: -1 }).lean();
-    return res.json({ images: images.map(toClient) });
+    const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
+
+    if (!hasPagination) {
+      const images = await Image.find().sort({ createdAt: -1 }).lean();
+      return res.json({
+        images: images.map(toClient),
+        page: 1,
+        pageSize: images.length || DEFAULT_PAGE_SIZE,
+        total: images.length,
+        totalPages: 1,
+      });
+    }
+
+    const { page, limit } = parsePagination(req.query);
+    const result = await getPagedImages(page, limit);
+
+    return res.json({
+      images: result.images.map(toClient),
+      page: result.page,
+      pageSize: result.pageSize,
+      total: result.total,
+      totalPages: result.totalPages,
+    });
   } catch (error) {
     return next(error);
   }
@@ -159,32 +240,28 @@ router.get('/download-all', requireToken, async (req, res, next) => {
       return res.status(404).json({ error: 'No images have been uploaded yet.' });
     }
 
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename*=UTF-8''${encodeURIComponent(`image-vault-${Date.now()}.zip`)}`
-    );
+    await sendImagesZip(res, next, images, `image-vault-${Date.now()}.zip`);
+    return undefined;
+  } catch (error) {
+    return next(error);
+  }
+});
 
-    const archive = archiver('zip', { zlib: { level: 9 } });
-    archive.on('warning', (err) => {
-      if (err.code !== 'ENOENT') next(err);
-    });
-    archive.on('error', (err) => res.destroy(err));
-    archive.pipe(res);
+router.get('/download-page', requireToken, async (req, res, next) => {
+  try {
+    const { page, limit } = parsePagination(req.query);
+    const result = await getPagedImages(page, limit);
 
-    const bucket = getBucket();
-    const usedNames = new Map();
-
-    for (const image of images) {
-      let name = image.filename;
-      const seen = usedNames.get(name) || 0;
-      usedNames.set(name, seen + 1);
-      if (seen > 0) name = `${seen}-${image.filename}`;
-
-      archive.append(bucket.openDownloadStream(image.fileId), { name });
+    if (result.images.length === 0) {
+      return res.status(404).json({ error: 'No images have been uploaded yet.' });
     }
 
-    await archive.finalize();
+    await sendImagesZip(
+      res,
+      next,
+      result.images,
+      `image-vault-page-${result.page}-${Date.now()}.zip`
+    );
     return undefined;
   } catch (error) {
     return next(error);
