@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { uploadImages } from '../api.js';
+import { notifyImagesUpdated } from '../events.js';
 import { formatSize } from '../format.js';
 
 const fileKey = (file) => `${file.name}:${file.size}:${file.lastModified}`;
@@ -89,7 +90,11 @@ export default function Upload() {
         onProgress: setProgress,
       });
       resetFiles();
-      setSuccess(`Uploaded ${result.uploaded} image${result.uploaded === 1 ? '' : 's'}.`);
+      const count = result.uploaded;
+      setSuccess(
+        `Uploaded ${count} image${count === 1 ? '' : 's'}. The gallery will refresh automatically.`
+      );
+      notifyImagesUpdated({ count });
     } catch (uploadError) {
       setError(uploadError.message);
     } finally {
@@ -206,8 +211,16 @@ export default function Upload() {
           </div>
         )}
 
-        {error && <div className="alert alert-error">{error}</div>}
-        {success && <div className="alert alert-success">{success}</div>}
+        {error && (
+          <div className="alert alert-error" role="alert">
+            {error}
+          </div>
+        )}
+        {success && (
+          <div className="alert alert-success" role="status">
+            {success}
+          </div>
+        )}
 
         <div className="actions">
           <button

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clearToken,
   deleteImage,
@@ -11,6 +11,7 @@ import {
   setToken,
   unlock,
 } from '../api.js';
+import { onImagesUpdated } from '../events.js';
 import { formatDate, formatSize } from '../format.js';
 
 export default function Gallery() {
@@ -23,6 +24,8 @@ export default function Gallery() {
   const [selected, setSelected] = useState(() => new Set());
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const knownIdsRef = useRef(new Set());
+  const loadingRef = useRef(false);
 
   const handleRequestError = useCallback((requestError) => {
     if (requestError.status === 401) {
@@ -30,34 +33,97 @@ export default function Gallery() {
       setTokenState('');
       setImages([]);
       setSelected(new Set());
+      knownIdsRef.current = new Set();
       setError('Your session expired. Enter the password again.');
     } else {
       setError(requestError.message);
     }
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await listImages();
-      const next = data.images || [];
-      setImages(next);
-      const ids = new Set(next.map((image) => image.id));
-      setSelected((previous) => {
-        const kept = [...previous].filter((id) => ids.has(id));
-        return kept.length === previous.size ? previous : new Set(kept);
-      });
-    } catch (loadError) {
-      handleRequestError(loadError);
-    } finally {
-      setLoading(false);
-    }
-  }, [handleRequestError]);
+  const load = useCallback(
+    async ({ silent = false, announce = false, announceNew = false } = {}) => {
+      if (loadingRef.current) return;
+      loadingRef.current = true;
+
+      if (!silent) {
+        setLoading(true);
+        setError('');
+      }
+
+      try {
+        const data = await listImages();
+        const next = data.images || [];
+        const knownIds = knownIdsRef.current;
+        const added =
+          knownIds.size > 0 ? next.filter((image) => !knownIds.has(image.id)) : [];
+        knownIdsRef.current = new Set(next.map((image) => image.id));
+
+        setImages(next);
+        const ids = new Set(next.map((image) => image.id));
+        setSelected((previous) => {
+          const kept = [...previous].filter((id) => ids.has(id));
+          return kept.length === previous.size ? previous : new Set(kept);
+        });
+
+        if (announce) {
+          setNotice(
+            added.length > 0
+              ? `${added.length} new image${added.length === 1 ? '' : 's'} uploaded.`
+              : 'Gallery refreshed.'
+          );
+        } else if (announceNew && added.length > 0) {
+          setNotice(`${added.length} new image${added.length === 1 ? '' : 's'} uploaded.`);
+        }
+      } catch (loadError) {
+        if (!silent || loadError.status === 401) {
+          handleRequestError(loadError);
+        }
+      } finally {
+        loadingRef.current = false;
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [handleRequestError]
+  );
 
   useEffect(() => {
     if (token) load();
   }, [token, load]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    return onImagesUpdated(() => {
+      load({ announce: true });
+    });
+  }, [token, load]);
+
+  useEffect(() => {
+    if (!token) return undefined;
+
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') {
+        load({ silent: true, announceNew: true });
+      }
+    };
+
+    const interval = window.setInterval(refreshIfVisible, 15000);
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
+  }, [token, load]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(''), 6000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   async function handleUnlock(event) {
     event.preventDefault();
@@ -66,6 +132,7 @@ export default function Gallery() {
     setUnlocking(true);
     try {
       const data = await unlock(password);
+      knownIdsRef.current = new Set();
       setToken(data.token);
       setTokenState(data.token);
       setPassword('');
@@ -81,6 +148,7 @@ export default function Gallery() {
     setTokenState('');
     setImages([]);
     setSelected(new Set());
+    knownIdsRef.current = new Set();
     setError('');
     setNotice('');
   }
@@ -238,7 +306,12 @@ export default function Gallery() {
 
       <div className="toolbar">
         <div className="toolbar-group">
-          <button type="button" className="btn btn-ghost" onClick={load} disabled={loading || deleting}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => load()}
+            disabled={loading || deleting}
+          >
             {loading ? 'Refreshing…' : 'Refresh'}
           </button>
           {images.length > 0 && (
@@ -270,8 +343,16 @@ export default function Gallery() {
         )}
       </div>
 
-      {error && <div className="alert alert-error">{error}</div>}
-      {notice && <div className="alert alert-success">{notice}</div>}
+      {error && (
+        <div className="alert alert-error" role="alert">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="alert alert-success" role="status">
+          {notice}
+        </div>
+      )}
 
       {loading && images.length === 0 ? (
         <div className="empty">Loading images…</div>
