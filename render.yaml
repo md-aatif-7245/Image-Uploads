@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: image-vault
+    runtime: node
+    plan: free
+    buildCommand: MONGOMS_DISABLE_POSTINSTALL=1 npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: USE_MEMORY_DB
+        value: "false"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: DNS_SERVERS
+        value: "8.8.8.8,1.1.1.1"
+      - key: MAX_FILE_MB
+        value: "100"
+      - key: MAX_FILES
+        value: "50"
+      - key: SESSION_TTL_MINUTES
+        value: "120"
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: MONGO_URI
+        sync: false
+      - key: DOWNLOAD_PASSWORD
+        sync: false

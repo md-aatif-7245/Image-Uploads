@@ -9,6 +9,10 @@ if (config.dnsServers.length > 0) {
 let bucket = null;
 let memoryServer = null;
 
+function redactCredentials(value) {
+  return String(value).replace(/\/\/([^:@/]+):([^@/]+)@/g, '//$1:***@');
+}
+
 async function connect(uri) {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: config.mongoTimeoutMs });
 }
@@ -18,16 +22,17 @@ export async function connectDB() {
     await connect(config.mongoUri);
     console.log(`[db] connected to ${mongoose.connection.name}`);
   } catch (error) {
+    const safeUri = redactCredentials(config.mongoUri);
     if (!config.useMemoryDb) {
       throw new Error(
-        `Could not connect to MongoDB at "${config.mongoUri}". ` +
+        `Could not connect to MongoDB at "${safeUri}". ` +
           'Is MongoDB running? Start it, point MONGO_URI at another instance, ' +
           'or set USE_MEMORY_DB=true to use a throwaway in-memory database for development. ' +
-          `Original error: ${error.message}`
+          `Original error: ${redactCredentials(error.message)}`
       );
     }
 
-    console.warn(`[db] could not reach "${config.mongoUri}" (${error.message})`);
+    console.warn(`[db] could not reach "${safeUri}" (${redactCredentials(error.message)})`);
     console.warn('[db] USE_MEMORY_DB=true, starting a temporary in-memory MongoDB...');
 
     process.env.MONGOMS_VERSION ||= config.memoryDbVersion;

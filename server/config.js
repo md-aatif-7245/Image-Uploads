@@ -22,6 +22,7 @@ export const config = {
     .map((server) => server.trim())
     .filter(Boolean),
   password: process.env.DOWNLOAD_PASSWORD || '',
+  corsOrigin: process.env.CORS_ORIGIN || '*',
   host: process.env.HOST || '0.0.0.0',
   port: asNumber(process.env.PORT, 4000),
   maxFileBytes: asNumber(process.env.MAX_FILE_MB, 100) * 1024 * 1024,

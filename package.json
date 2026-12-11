@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Monolithic image upload + password-protected gallery (React, Express, MongoDB GridFS)",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently -n server,client -c blue,magenta \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "node --watch server/index.js",

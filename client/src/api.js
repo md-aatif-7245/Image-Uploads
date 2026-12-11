@@ -1,4 +1,9 @@
 const TOKEN_KEY = 'imagevault_token';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function apiUrl(path) {
+  return `${API_BASE}${path}`;
+}
 
 export function getToken() {
   return sessionStorage.getItem(TOKEN_KEY) || '';
@@ -32,7 +37,7 @@ async function parseResponse(response) {
 }
 
 export async function unlock(password) {
-  const response = await fetch('/api/auth/unlock', {
+  const response = await fetch(apiUrl('/api/auth/unlock'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ password }),
@@ -41,26 +46,26 @@ export async function unlock(password) {
 }
 
 export async function listImages() {
-  const response = await fetch('/api/images', {
+  const response = await fetch(apiUrl('/api/images'), {
     headers: { 'x-access-token': getToken() },
   });
   return parseResponse(response);
 }
 
 export function fileUrl(id) {
-  return `/api/images/${id}/file?token=${encodeURIComponent(getToken())}`;
+  return `${apiUrl(`/api/images/${id}/file`)}?token=${encodeURIComponent(getToken())}`;
 }
 
 export function downloadUrl(id) {
-  return `/api/images/${id}/download?token=${encodeURIComponent(getToken())}`;
+  return `${apiUrl(`/api/images/${id}/download`)}?token=${encodeURIComponent(getToken())}`;
 }
 
 export function downloadAllUrl() {
-  return `/api/images/download-all?token=${encodeURIComponent(getToken())}`;
+  return `${apiUrl('/api/images/download-all')}?token=${encodeURIComponent(getToken())}`;
 }
 
 export async function deleteImage(id) {
-  const response = await fetch(`/api/images/${id}`, {
+  const response = await fetch(apiUrl(`/api/images/${id}`), {
     method: 'DELETE',
     headers: { 'x-access-token': getToken() },
   });
@@ -68,7 +73,7 @@ export async function deleteImage(id) {
 }
 
 export async function deleteImages(ids) {
-  const response = await fetch('/api/images/delete', {
+  const response = await fetch(apiUrl('/api/images/delete'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -85,7 +90,7 @@ export function uploadImages({ files, onProgress }) {
     files.forEach((file) => form.append('images', file, file.name));
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/images');
+    xhr.open('POST', apiUrl('/api/images'));
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && typeof onProgress === 'function') {
