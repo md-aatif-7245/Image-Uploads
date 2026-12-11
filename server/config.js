@@ -25,7 +25,7 @@ export const config = {
   corsOrigin: process.env.CORS_ORIGIN || '*',
   host: process.env.HOST || '0.0.0.0',
   port: asNumber(process.env.PORT, 4000),
-  maxFileBytes: asNumber(process.env.MAX_FILE_MB, 100) * 1024 * 1024,
+  maxFileBytes: asNumber(process.env.MAX_FILE_MB, 500) * 1024 * 1024,
   maxFiles: asNumber(process.env.MAX_FILES, 50),
   sessionTtlMs: asNumber(process.env.SESSION_TTL_MINUTES, 120) * 60 * 1000,
 };
